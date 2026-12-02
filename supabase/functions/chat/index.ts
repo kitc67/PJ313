@@ -67,7 +67,13 @@ Deno.serve(async (req) => {
 
     // 2) ให้ LLM สรุปคำตอบจากข้อมูลจริงที่ดึงมาเท่านั้น
     let answer = "ขออภัย ระบบสร้างคำสั่งค้นข้อมูลที่ใช้งานได้ไม่สำเร็จ ลองถามใหม่ให้เจาะจงขึ้น";
-    if (rows !== null) {
+    if (rows !== null && Deno.env.get("LLM_SKIP_SUMMARY") === "1") {
+      // โหมดประหยัดโควตา: ไม่เรียก AI สรุป (ลดเหลือ 1 คำขอต่อคำถาม) ผู้ใช้ดู SQL และตารางผลลัพธ์แทน
+      const th = /[\u0E00-\u0E7F]/.test(question);
+      answer = rows.length === 0
+        ? (th ? "ไม่พบข้อมูลที่ตรงกับคำถาม" : "No matching data found.")
+        : (th ? `พบข้อมูล ${rows.length} แถว (ดู SQL และตารางผลลัพธ์ด้านล่าง)` : `Found ${rows.length} row(s). See the SQL and result table below.`);
+    } else if (rows !== null) {
       try {
         answer = await llm([
           { role: "system", content: "คุณเป็นผู้ช่วยวิเคราะห์ข้อมูลโรงงาน สรุปคำตอบจากผลลัพธ์ที่ให้มาเท่านั้น ห้ามเดาหรือเพิ่มตัวเลขที่ไม่มีในผลลัพธ์ ตอบกระชับในภาษาเดียวกับคำถาม ถ้าผลลัพธ์ว่างให้บอกว่าไม่พบข้อมูล" },
