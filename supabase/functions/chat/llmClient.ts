@@ -1,5 +1,6 @@
 // ตัวเรียก LLM (รูปแบบ OpenAI-compatible) พร้อมลองใหม่เมื่อผู้ให้บริการยุ่งหรือตอบช้า
-// - 503/429/5xx: ลองโมเดลเดิมสูงสุด 3 ครั้ง (รอ 1s, 2s)
+// - 503/5xx: ลองโมเดลเดิมสูงสุด 3 ครั้ง (รอ 1s, 2s)
+// - 429 (โควตาเต็ม): ไม่ลองโมเดลเดิมซ้ำ (รอ 1-2 วินาทีไม่ช่วย) ข้ามไปโมเดลสำรองทันที เพราะแต่ละรุ่นมีโควตาแยกกัน
 // - timeout/เครือข่ายหลุด: ลองโมเดลเดิมได้อีก 1 ครั้ง แล้วสลับไปโมเดลสำรอง (ตอบช้าไม่ใช่ปัญหาที่หายเร็ว)
 // - รวมเวลาต่อการเรียก 1 ครั้งไม่เกิน budgetMs เพื่อไม่ให้ฟังก์ชันค้างจนเกินเวลาของ Edge Function
 export type Msg = { role: string; content: string };
@@ -62,10 +63,12 @@ export function createLlm(o: Opts) {
             if (typeof text === "string" && text.trim()) return text;
             last = `ตอบกลับว่าง (${model})`;
           } else {
-            last = `${r.status} ${model}`;
+            const detail = (await r.text()).replace(/\s+/g, " ").slice(0, 160);
+            last = `${r.status} ${model}${detail ? ": " + detail : ""}`;
             if (!RETRYABLE.has(r.status)) {
-              throw new LlmError(`LLM error ${r.status} (${model}): ${(await r.text()).slice(0, 200)}`, 502);
+              throw new LlmError(`LLM error ${r.status} (${model}): ${detail}`, 502);
             }
+            if (r.status === 429) break; // โควตาเต็ม: ลองซ้ำไม่ช่วย ไปโมเดลถัดไป
           }
         } catch (e) {
           if (e instanceof LlmError) throw e;
@@ -77,6 +80,9 @@ export function createLlm(o: Opts) {
         if (slow && ++timeouts >= 2) break; // ตอบช้าซ้ำ ไปโมเดลถัดไป
         if (i < attempts - 1) await sleep(1000 * 2 ** i);
       }
+    }
+    if (last.startsWith("429 ")) { // ความล้มเหลวสุดท้ายเป็นโควตาเต็ม
+      throw new LlmError(`โควตาการเรียก AI เต็มชั่วคราว (${last}) ลองใหม่ในอีกประมาณ 1 นาที ถ้ายังไม่ได้ทั้งวันอาจเป็นโควตารายวัน`, 503);
     }
     throw new LlmError(`ผู้ให้บริการ AI ไม่ว่างหรือตอบช้า (${last}) กรุณาลองใหม่อีกครั้งในอีกสักครู่`, 503);
   };
